@@ -1,0 +1,66 @@
+<!DOCTYPE html>
+<html lang="en" xmlns:th="https://www.thymeleaf.org">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Authorize application</title>
+</head>
+<body>
+<main>
+    <h1>Authorize application</h1>
+
+    <p>
+        Signed in as:
+        <strong th:text="${username}">user</strong>
+    </p>
+
+    <p>
+        <strong th:text="${clientName}">Application</strong>
+        is requesting access to:
+    </p>
+
+    <form method="post" action="/oauth2/authorize">
+        <input type="hidden" name="client_id" th:value="${clientId}">
+        <input type="hidden" name="state" th:value="${state}">
+
+        <fieldset>
+            <legend>Requested permissions</legend>
+
+            <div th:each="requestedScope : ${scopes}">
+                <label>
+                    <input
+                        th:if="${requestedScope.required}"
+                        type="hidden"
+                        name="scope"
+                        th:value="${requestedScope.scope}">
+
+                    <input
+                        th:unless="${requestedScope.required}"
+                        type="checkbox"
+                        name="scope"
+                        th:value="${requestedScope.scope}"
+                        checked>
+
+                    <strong th:text="${requestedScope.title}">Permission</strong>
+                    <span th:text="${requestedScope.description}">
+                        Permission description
+                    </span>
+
+                    <span th:if="${requestedScope.required}">
+                        (required)
+                    </span>
+                </label>
+            </div>
+        </fieldset>
+
+        <button type="submit">Allow selected permissions</button>
+    </form>
+
+    <form method="post" action="/oauth2/authorize">
+        <input type="hidden" name="client_id" th:value="${clientId}">
+        <input type="hidden" name="state" th:value="${state}">
+        <button type="submit">Deny</button>
+    </form>
+</main>
+</body>
+</html>

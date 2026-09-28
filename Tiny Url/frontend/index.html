@@ -1,0 +1,503 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+
+  <title>MyBank OAuth2 Client</title>
+
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      max-width: 700px;
+      margin: 80px auto;
+      padding: 20px;
+    }
+
+    button {
+      padding: 12px 20px;
+      font-size: 16px;
+      cursor: pointer;
+    }
+
+    pre {
+      background: #f4f4f4;
+      padding: 15px;
+      overflow-wrap: anywhere;
+    }
+
+    .success {
+      color: green;
+    }
+
+    .error {
+      color: red;
+    }
+  </style>
+</head>
+
+<body>
+
+  <h1>MyBank OAuth2 Client</h1>
+
+  <button onclick="startAuthorization()">
+    Login with Authorization Server
+  </button>
+
+  <div id="result"></div>
+
+  <script>
+
+    // ==========================================
+    // OAuth Configuration
+    // ==========================================
+
+    const AUTHORIZATION_SERVER =
+      "http://localhost:8081";
+
+    const CLIENT_ID =
+      "mybank-spa";
+
+    const REDIRECT_URI =
+      "http://localhost:8000/oauth/callback";
+
+    const TOKEN_ENDPOINT =
+      `${AUTHORIZATION_SERVER}/oauth2/token`;
+
+
+    // ==========================================
+    // Base64URL Encoding
+    // ==========================================
+
+    function base64UrlEncode(bytes) {
+
+      let binary = "";
+
+      for (const byte of bytes) {
+        binary += String.fromCharCode(byte);
+      }
+
+      return btoa(binary)
+        .replace(/\+/g, "-")
+        .replace(/\//g, "_")
+        .replace(/=+$/g, "");
+    }
+
+
+    // ==========================================
+    // Generate Cryptographically Random Value
+    // ==========================================
+
+    function generateRandomValue(byteLength = 32) {
+
+      const bytes = new Uint8Array(byteLength);
+
+      crypto.getRandomValues(bytes);
+
+      return base64UrlEncode(bytes);
+    }
+
+
+    // ==========================================
+    // Create PKCE Code Challenge
+    // ==========================================
+
+    async function createCodeChallenge(codeVerifier) {
+
+      const encodedVerifier =
+        new TextEncoder().encode(codeVerifier);
+
+      const digest =
+        await crypto.subtle.digest(
+          "SHA-256",
+          encodedVerifier
+        );
+
+      return base64UrlEncode(
+        new Uint8Array(digest)
+      );
+    }
+
+
+    // ==========================================
+    // Start OAuth Authorization
+    // ==========================================
+
+    async function startAuthorization() {
+
+      try {
+
+        // 1. Generate state
+
+        const state =
+          generateRandomValue(32);
+
+
+        // 2. Generate nonce
+
+        const nonce =
+          generateRandomValue(32);
+
+
+        // 3. Generate PKCE verifier
+
+        const codeVerifier =
+          generateRandomValue(64);
+
+
+        // 4. Generate PKCE challenge
+
+        const codeChallenge =
+          await createCodeChallenge(codeVerifier);
+
+
+        console.log("state:", state);
+        console.log("codeVerifier:", codeVerifier);
+        console.log("codeChallenge:", codeChallenge);
+
+
+        // ==========================================
+        // Store verifier
+        // ==========================================
+
+        sessionStorage.setItem(
+          `oauth:${state}`,
+
+          JSON.stringify({
+            codeVerifier,
+            nonce,
+            createdAt: Date.now()
+          })
+        );
+
+
+        // ==========================================
+        // Build Authorization Request
+        // ==========================================
+
+        const parameters =
+          new URLSearchParams({
+
+            response_type: "code",
+
+            client_id: CLIENT_ID,
+
+            redirect_uri: REDIRECT_URI,
+
+            scope:
+              "openid profile account:read",
+
+            state,
+
+            nonce,
+
+            code_challenge:
+              codeChallenge,
+
+            code_challenge_method:
+              "S256"
+
+          });
+
+
+        const authorizationUrl =
+          `${AUTHORIZATION_SERVER}/oauth2/authorize?${parameters.toString()}`;
+
+
+        console.log(
+          "Authorization URL:",
+          authorizationUrl
+        );
+
+
+        // ==========================================
+        // Redirect browser
+        // ==========================================
+
+        window.location.assign(
+          authorizationUrl
+        );
+
+      } catch (error) {
+
+        showError(error);
+
+      }
+
+    }
+
+
+    // ==========================================
+    // Handle OAuth Callback
+    // ==========================================
+
+    async function handleAuthorizationCallback() {
+
+      try {
+
+        const query =
+          new URLSearchParams(
+            window.location.search
+          );
+
+
+        // ==========================================
+        // Check OAuth Error
+        // ==========================================
+
+        const error =
+          query.get("error");
+
+        const errorDescription =
+          query.get("error_description");
+
+
+        if (error) {
+
+          throw new Error(
+            `Authorization failed: ${error}` +
+            (errorDescription
+              ? ` - ${errorDescription}`
+              : "")
+          );
+
+        }
+
+
+        // ==========================================
+        // Extract code + state
+        // ==========================================
+
+        const code =
+          query.get("code");
+
+        const state =
+          query.get("state");
+
+
+        if (!code || !state) {
+
+          throw new Error(
+            "Missing authorization code or state"
+          );
+
+        }
+
+
+        console.log("Authorization code:", code);
+        console.log("State:", state);
+
+
+        // ==========================================
+        // Retrieve PKCE verifier
+        // ==========================================
+
+        const storedFlow =
+          sessionStorage.getItem(
+            `oauth:${state}`
+          );
+
+
+        if (!storedFlow) {
+
+          throw new Error(
+            "OAuth state validation failed"
+          );
+
+        }
+
+
+        const {
+          codeVerifier
+        } = JSON.parse(storedFlow);
+
+
+        // ==========================================
+        // Remove verifier after use
+        // ==========================================
+
+        sessionStorage.removeItem(
+          `oauth:${state}`
+        );
+
+
+        // ==========================================
+        // Exchange authorization code
+        // for tokens
+        // ==========================================
+
+        const response =
+          await fetch(
+            TOKEN_ENDPOINT,
+            {
+
+              method: "POST",
+
+              headers: {
+
+                "Content-Type":
+                  "application/x-www-form-urlencoded"
+
+              },
+
+              body:
+                new URLSearchParams({
+
+                  grant_type:
+                    "authorization_code",
+
+                  client_id:
+                    CLIENT_ID,
+
+                  code,
+
+                  redirect_uri:
+                    REDIRECT_URI,
+
+                  code_verifier:
+                    codeVerifier
+
+                })
+
+            }
+          );
+
+
+        // ==========================================
+        // Handle token error
+        // ==========================================
+
+        if (!response.ok) {
+
+          const errorBody =
+            await response.text();
+
+          throw new Error(
+            `Token exchange failed (${response.status}): ${errorBody}`
+          );
+
+        }
+
+
+        // ==========================================
+        // Parse token response
+        // ==========================================
+
+        const tokenResponse =
+          await response.json();
+
+
+        console.log(
+          "Token response:",
+          tokenResponse
+        );
+
+
+        // ==========================================
+        // Display tokens
+        // ==========================================
+
+        showSuccess(
+          tokenResponse
+        );
+
+
+        // Remove ?code=...&state=...
+        // from browser URL
+
+        window.history.replaceState(
+          {},
+          document.title,
+          "/"
+        );
+
+      } catch (error) {
+
+        showError(error);
+
+      }
+
+    }
+
+
+    // ==========================================
+    // Display Success
+    // ==========================================
+
+    function showSuccess(tokenResponse) {
+
+      document.getElementById("result").innerHTML = `
+
+        <h2 class="success">
+          Authorization Successful
+        </h2>
+
+        <h3>Access Token</h3>
+
+        <pre>
+${tokenResponse.access_token}
+        </pre>
+
+        <h3>ID Token</h3>
+
+        <pre>
+${tokenResponse.id_token || "No ID token returned"}
+        </pre>
+
+        <h3>Token Type</h3>
+
+        <pre>
+${tokenResponse.token_type || ""}
+        </pre>
+
+        <h3>Expires In</h3>
+
+        <pre>
+${tokenResponse.expires_in || ""}
+        </pre>
+
+      `;
+
+    }
+
+
+    // ==========================================
+    // Display Error
+    // ==========================================
+
+    function showError(error) {
+
+      console.error(error);
+
+      document.getElementById("result").innerHTML = `
+
+        <h2 class="error">
+          OAuth Error
+        </h2>
+
+        <pre>
+${error.message || error}
+        </pre>
+
+      `;
+
+    }
+
+
+    // ==========================================
+    // Detect Callback
+    // ==========================================
+
+    if (
+      window.location.pathname ===
+      "/oauth/callback"
+    ) {
+
+      handleAuthorizationCallback();
+
+    }
+
+  </script>
+
+</body>
+</html>
